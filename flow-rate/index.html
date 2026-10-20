@@ -12,11 +12,12 @@
 .title h1{margin:0;font-size:22px}.title p{margin:6px 0 0;font-size:14px;opacity:.95}.logo-note{font-size:12px;opacity:.8;margin-top:6px}
 .card{background:var(--card);border-radius:14px;padding:14px;margin-bottom:14px;box-shadow:0 2px 8px rgba(0,0,0,.08);border:1px solid #e6e8eb}.pile-header{background:var(--blue);color:white;font-weight:bold;padding:12px;border-radius:10px;font-size:18px;margin-bottom:12px}
 .field{margin-bottom:12px}label{display:block;font-weight:bold;margin-bottom:6px;font-size:15px}.unit{color:var(--muted);font-weight:normal;font-size:13px}
-input{width:100%;padding:14px;border-radius:10px;border:1px solid var(--border);background:var(--yellow);font-size:20px;font-weight:bold;color:#0b4ea2}input:focus{outline:3px solid rgba(31,78,120,.25);border-color:var(--blue)}
+input{min-width:0;width:100%;padding:14px;border-radius:10px;border:1px solid var(--border);background:var(--yellow);font-size:20px;font-weight:bold;color:#0b4ea2}input:focus{outline:3px solid rgba(31,78,120,.25);border-color:var(--blue)}
 .time-controls{display:grid;grid-template-columns:1fr;gap:8px}.small-button{padding:12px;border:0;border-radius:10px;font-size:15px;font-weight:bold;cursor:pointer;background:#e5eef8;color:var(--blue)}
 .calc-row{background:#f8fafc;border:1px solid #e2e8f0;padding:10px 12px;border-radius:10px;margin:8px 0;display:flex;justify-content:space-between;gap:12px;font-size:14px}.calc-row strong{white-space:nowrap}
 .result{margin-top:12px;background:var(--green);border:2px solid #75a85a;border-radius:12px;padding:14px;text-align:center}.result .label{font-size:14px;color:#355e2b;font-weight:bold;margin-bottom:6px}.result .value{font-size:34px;font-weight:bold;line-height:1}.result .units{font-size:16px;margin-top:4px;color:#355e2b}
 .warning{color:#b42318;font-weight:bold;margin-top:8px;font-size:13px;min-height:18px}.combined{background:#fff;border:2px solid var(--blue)}.buttons{display:flex;gap:10px;margin-bottom:14px}button{flex:1;padding:14px;border:0;border-radius:12px;font-size:16px;font-weight:bold;cursor:pointer}.reset{background:#e5e7eb;color:#111827}.print{background:var(--blue);color:white}.note{color:var(--muted);font-size:13px;line-height:1.4;margin:0}
+.date-shortcuts{display:flex;gap:8px;margin:8px 0}.deadline-status{font-size:15px;line-height:1.5;margin:10px 0 0}.result.blocked{background:#fff2cc;border-color:#b42318}.result.blocked .label,.result.blocked .units{color:#b42318}
 @media (min-width:760px){.piles{display:grid;grid-template-columns:1fr 1fr;gap:14px}}@media print{body{background:white}.buttons,.small-button{display:none}.card{break-inside:avoid;box-shadow:none}}
 </style>
 
@@ -42,8 +43,13 @@ if ('serviceWorker' in navigator) {
 </section>
 
 <div class="card">
-<label><b>Finish time (default 5:00 AM)</b></label>
+<div class="field"><label for="finish_date">Finish date</label>
+<input id="finish_date" type="date" oninput="calculate()">
+<div class="date-shortcuts"><button class="small-button" onclick="setFinishDay(0)">Today</button><button class="small-button" onclick="setFinishDay(1)">Tomorrow (overnight)</button></div></div>
+<label for="finish_time">Finish time (default 5:00 AM)</label>
 <input id="finish_time" type="time" value="05:00" oninput="calculate()">
+<p id="deadline_status" class="deadline-status" role="status"></p>
+<p class="note">Dates and times use this device’s local time zone. The finish date stays fixed until you change it.</p>
 </div>
 
 <div class="buttons"><button class="reset" onclick="resetAll()">Reset</button><button class="print" onclick="window.print()">Print / Save PDF</button></div>
@@ -51,42 +57,96 @@ if ('serviceWorker' in navigator) {
 <div class="card"><div class="pile-header">Pile A</div>
 <div class="field"><label>Total water required <span class="unit">(m³)</span></label><input id="a_total" type="number" min="0" step="0.01" inputmode="decimal" placeholder="e.g. 10" oninput="calculate()" /></div>
 <div class="field"><label>Water already applied <span class="unit">(L)</span></label><input id="a_applied" type="number" min="0" step="1" inputmode="decimal" placeholder="e.g. 500" oninput="calculate()" /></div>
-<div class="field"><label>Current time <span class="unit">(AM/PM or phone default)</span></label><div class="time-controls"><input id="a_time" type="time" oninput="calculate()" /><button class="small-button" onclick="setCurrentTime('a')">Use current time</button></div></div>
+<div class="field"><label for="a_date">Reading date</label><input id="a_date" type="date" oninput="calculate()" /></div>
+<div class="field"><label for="a_time">Current time <span class="unit">(at water reading)</span></label><div class="time-controls"><input id="a_time" type="time" oninput="calculate()" /><button class="small-button" onclick="setCurrentTime('a')">Use current date &amp; time</button></div></div>
 <div class="calc-row"><span>Total litres</span><strong id="a_total_l">—</strong></div><div class="calc-row"><span>Net litres</span><strong id="a_net_l">—</strong></div><div class="calc-row"><span>Minutes to finish time</span><strong id="a_minutes">—</strong></div>
-<div class="result"><div class="label">Required flow rate</div><div class="value" id="a_flow">—</div><div class="units">L/min</div></div><div class="warning" id="a_warning"></div></div>
+<div class="result"><div class="label">Required flow rate</div><div class="value" id="a_flow">—</div><div class="units">L/min</div></div><div class="warning" id="a_warning" role="status"></div></div>
 <div class="card"><div class="pile-header">Pile B</div>
 <div class="field"><label>Total water required <span class="unit">(m³)</span></label><input id="b_total" type="number" min="0" step="0.01" inputmode="decimal" placeholder="e.g. 10" oninput="calculate()" /></div>
 <div class="field"><label>Water already applied <span class="unit">(L)</span></label><input id="b_applied" type="number" min="0" step="1" inputmode="decimal" placeholder="e.g. 500" oninput="calculate()" /></div>
-<div class="field"><label>Current time <span class="unit">(AM/PM or phone default)</span></label><div class="time-controls"><input id="b_time" type="time" oninput="calculate()" /><button class="small-button" onclick="setCurrentTime('b')">Use current time</button></div></div>
+<div class="field"><label for="b_date">Reading date</label><input id="b_date" type="date" oninput="calculate()" /></div>
+<div class="field"><label for="b_time">Current time <span class="unit">(at water reading)</span></label><div class="time-controls"><input id="b_time" type="time" oninput="calculate()" /><button class="small-button" onclick="setCurrentTime('b')">Use current date &amp; time</button></div></div>
 <div class="calc-row"><span>Total litres</span><strong id="b_total_l">—</strong></div><div class="calc-row"><span>Net litres</span><strong id="b_net_l">—</strong></div><div class="calc-row"><span>Minutes to finish time</span><strong id="b_minutes">—</strong></div>
-<div class="result"><div class="label">Required flow rate</div><div class="value" id="b_flow">—</div><div class="units">L/min</div></div><div class="warning" id="b_warning"></div></div>
+<div class="result"><div class="label">Required flow rate</div><div class="value" id="b_flow">—</div><div class="units">L/min</div></div><div class="warning" id="b_warning" role="status"></div></div>
 </section>
-<section class="card combined"><div class="result"><div class="label">Combined required flow rate</div><div class="value" id="combined_flow">—</div><div class="units">L/min</div></div></section>
-<section class="card"><p class="note">Formula: flow rate = ((total m³ × 1000) − water already applied L) ÷ minutes remaining until 5:00 AM. You can use the current time button or manually change the time field to any time you want.</p></section>
+<section class="card combined"><div class="result"><div class="label">Combined required flow rate</div><div class="value" id="combined_flow">—</div><div class="units">L/min</div></div><div class="warning" id="combined_warning" role="status"></div></section>
+<section class="card"><p class="note">Formula: flow rate = ((total m³ × 1000) − water already applied L) ÷ minutes from the reading to the selected finish date and time. For overnight watering, choose the following day as the finish date. Current time is a snapshot: update the water reading and use current date &amp; time when recalculating. Combined flow assumes both piles operate simultaneously at their individual required rates.</p></section>
 </main>
 <script>
 function pad2(n){return String(n).padStart(2,"0")}
-function setCurrentTime(prefix){const now=new Date();document.getElementById(prefix+"_time").value=pad2(now.getHours())+":"+pad2(now.getMinutes());calculate()}
-function minutesToTarget(currentTime, targetTime){
-if(!currentTime || !targetTime) return null;
-const [h1,m1]=currentTime.split(":").map(Number);
-const [h2,m2]=targetTime.split(":").map(Number);
-if(isNaN(h1)||isNaN(m1)||isNaN(h2)||isNaN(m2)) return null;
-
-let current = h1*60 + m1;
-let target = h2*60 + m2;
-
-let remaining = target - current;
-if(remaining <= 0) remaining += 1440;
-
-return remaining;
+function localDate(date){return date.getFullYear()+"-"+pad2(date.getMonth()+1)+"-"+pad2(date.getDate())}
+function setFinishDay(offset){
+const date=new Date();date.setDate(date.getDate()+offset);
+document.getElementById("finish_date").value=localDate(date);calculate();
 }
-function numberOrZero(value){const num=Number(value);return Number.isFinite(num)?num:0}
+function setCurrentTime(prefix){
+const now=new Date();
+document.getElementById(prefix+"_date").value=localDate(now);
+document.getElementById(prefix+"_time").value=pad2(now.getHours())+":"+pad2(now.getMinutes());calculate();
+}
+function dateTime(date,time){
+if(!/^\d{4}-\d{2}-\d{2}$/.test(date)||!/^\d{2}:\d{2}$/.test(time)) return null;
+const [year,month,day]=date.split("-").map(Number);
+const [hour,minute]=time.split(":").map(Number);
+const result=new Date(year,month-1,day,hour,minute);
+// Reject invalid dates and times skipped by daylight saving changes.
+if(result.getFullYear()!==year||result.getMonth()!==month-1||result.getDate()!==day||result.getHours()!==hour||result.getMinutes()!==minute) return null;
+return result;
+}
+function minutesToTarget(currentDate,currentTime,targetDate,targetTime){
+const current=dateTime(currentDate,currentTime),target=dateTime(targetDate,targetTime);
+return current&&target ? (target-current)/60000 : null;
+}
 function formatNumber(value,decimals){if(!Number.isFinite(value))return "—";return value.toLocaleString(undefined,{minimumFractionDigits:decimals,maximumFractionDigits:decimals})}
-function calcPile(prefix){const totalM3=numberOrZero(document.getElementById(prefix+"_total").value);const appliedL=numberOrZero(document.getElementById(prefix+"_applied").value);const timeValue=document.getElementById(prefix+"_time").value;const totalL=totalM3*1000;const netL=totalL-appliedL;const minutes=minutesToTarget(timeValue, document.getElementById('finish_time').value);document.getElementById(prefix+"_total_l").textContent=totalM3?formatNumber(totalL,0)+" L":"—";document.getElementById(prefix+"_net_l").textContent=totalM3?formatNumber(netL,0)+" L":"—";document.getElementById(prefix+"_minutes").textContent=minutes?formatNumber(minutes,0)+" min":"—";const warning=document.getElementById(prefix+"_warning");let flow=null;if(!totalM3&&!appliedL&&!timeValue){warning.textContent=""}else if(!timeValue){warning.textContent="Enter current time."}else if(netL<0){warning.textContent="Water already applied is greater than total required."}else if(!minutes||minutes<=0){warning.textContent="Check current time."}else{flow=netL/minutes;warning.textContent=""}document.getElementById(prefix+"_flow").textContent=flow===null?"—":formatNumber(flow,2);return flow||0}
-function calculate(){const aFlow=calcPile("a");const bFlow=calcPile("b");const combined=aFlow+bFlow;document.getElementById("combined_flow").textContent=combined>0?formatNumber(combined,2):"—"}
-function resetAll(){["a_total","a_applied","a_time","b_total","b_applied","b_time"].forEach(id=>{document.getElementById(id).value=""});calculate()}
-calculate();
+function calcPile(prefix){
+const get=name=>document.getElementById(prefix+"_"+name);
+const totalValue=get("total").value,appliedValue=get("applied").value,timeValue=get("time").value;
+const active=!!(totalValue||appliedValue||timeValue);
+const totalM3=Number(totalValue),appliedL=Number(appliedValue);
+const validWater=totalValue!==""&&Number.isFinite(totalM3)&&totalM3>=0&&Number.isFinite(appliedL)&&appliedL>=0;
+const totalL=totalM3*1000,netL=totalL-appliedL;
+const minutes=minutesToTarget(get("date").value,timeValue,document.getElementById("finish_date").value,document.getElementById("finish_time").value);
+get("total_l").textContent=validWater?formatNumber(totalL,0)+" L":"—";
+get("net_l").textContent=validWater?formatNumber(netL,0)+" L":"—";
+get("minutes").textContent=minutes===null?"—":minutes<0?formatNumber(-minutes,0)+" min overdue":formatNumber(minutes,0)+" min";
+let flow=null,warning="";
+if(active){
+ if(!validWater) warning="Enter a total water requirement and non-negative water amounts.";
+ else if(netL<0) warning="Water already applied is greater than total required.";
+ else if(minutes===null) warning="Enter valid reading and finish dates and times.";
+ else if(minutes<=0) warning=minutes===0?"Deadline reached — no time remains. Choose a new finish date/time to continue.":"Deadline passed — choose a new finish date/time to continue.";
+ else flow=netL/minutes;
+}
+get("warning").textContent=warning;
+get("flow").textContent=flow===null?"—":formatNumber(flow,2);
+get("flow").parentElement.classList.toggle("blocked",!!warning);
+return {active,flow};
+}
+function calculate(){
+const finish=dateTime(document.getElementById("finish_date").value,document.getElementById("finish_time").value);
+const status=document.getElementById("deadline_status");
+if(!finish){status.textContent="Select a valid finish date and time.";}
+else{
+ const now=new Date();now.setSeconds(0,0);
+ const label=finish.toLocaleString(undefined,{weekday:"short",day:"numeric",month:"short",year:"numeric",hour:"2-digit",minute:"2-digit"});
+ status.textContent="Finish: "+label+". "+(finish>now?"Upcoming deadline.":finish.getTime()===now.getTime()?"Deadline reached.":"Deadline has passed.");
+}
+const piles=[calcPile("a"),calcPile("b")].filter(p=>p.active);
+const blocked=piles.some(p=>p.flow===null);
+document.getElementById("combined_flow").textContent=piles.length&&!blocked?formatNumber(piles.reduce((sum,p)=>sum+p.flow,0),2):"—";
+document.getElementById("combined_warning").textContent=blocked?"Resolve the warning for each entered pile before using the combined flow.":"";
+document.getElementById("combined_flow").parentElement.classList.toggle("blocked",blocked);
+}
+function resetAll(){
+["a_total","a_applied","a_time","b_total","b_applied","b_time"].forEach(id=>{document.getElementById(id).value=""});
+const today=localDate(new Date());
+["a_date","b_date","finish_date"].forEach(id=>{document.getElementById(id).value=today});
+document.getElementById("finish_time").value="05:00";calculate();
+}
+resetAll();
+// Refresh the deadline status when an installed app resumes, without moving the deadline.
+window.addEventListener("pageshow",calculate);
+document.addEventListener("visibilitychange",()=>{if(!document.hidden)calculate()});
 </script>
 </body>
 </html>
