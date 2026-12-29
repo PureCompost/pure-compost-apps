@@ -350,6 +350,134 @@ test("after success the pending edit is cleared and later server values show", (
   assert.equal(app.getReading("2026-52", "BaleBreak", 2), "71");
 });
 
+test("old loadrecent after save and another loadbatch keeps 74.5", () => {
+  seedLoadedBatch("2026-52", 70, 71);
+  const oldRecentStartedAt = ctx("Date.now()") - 20;
+
+  app.handleReadingInput("2026-52", "BaleBreak", 1, "74.5");
+  clearSaveTimers();
+  apiImpl = (params, callback) => {
+    if(params.action === "loadbatch" && params.Batch === "2026-13"){
+      callback({
+        status:"success",
+        rows:[{Batch:"2026-13", Step:"BaleBreak", Reading1:77.6, Reading2:77.4, Reading3:""}]
+      });
+      return;
+    }
+    callback({status:"success"});
+  };
+  app.saveLiveRow("2026-52", "BaleBreak");
+  assert.equal(app.getReading("2026-52", "BaleBreak", 1), "74.5");
+
+  app.loadBatchOnDemand("2026-13", () => {});
+  assert.equal(app.getReading("2026-13", "BaleBreak", 1), "77.6");
+
+  app.applyRecentRows(recentPayload("2026-52", 70, 71), oldRecentStartedAt);
+  assert.equal(app.getReading("2026-52", "BaleBreak", 1), "74.5");
+  assert.equal(app.getReading("2026-52", "BaleBreak", 2), "71");
+
+  apiCalls = [];
+  app.handleReadingInput("2026-52", "BaleBreak", 2, "72");
+  clearSaveTimers();
+  app.saveLiveRow("2026-52", "BaleBreak");
+  const save = apiCalls.find(call => call.action === "save");
+  assert.ok(save, "expected the later Reading2 save");
+  assert.equal(String(save.Reading1), "74.5");
+  assert.equal(String(save.Reading2), "72");
+  assert.equal(elements.status.textContent, "Saved live");
+});
+
+test("overlapping loadrecent calls keep the saved 74.5", () => {
+  seedLoadedBatch("2026-52", 70, 71);
+  const olderStartedAt = ctx("Date.now()") - 20;
+  const newerStartedAt = ctx("Date.now()") - 10;
+
+  app.handleReadingInput("2026-52", "BaleBreak", 1, "74.5");
+  clearSaveTimers();
+  apiImpl = (params, callback) => callback({status:"success"});
+  app.saveLiveRow("2026-52", "BaleBreak");
+
+  app.applyRecentRows(recentPayload("2026-52", 80, 71), newerStartedAt);
+  assert.equal(app.getReading("2026-52", "BaleBreak", 1), "74.5");
+
+  app.applyRecentRows(recentPayload("2026-52", 70, 71), olderStartedAt);
+  assert.equal(app.getReading("2026-52", "BaleBreak", 1), "74.5");
+
+  apiCalls = [];
+  app.handleReadingInput("2026-52", "BaleBreak", 2, "72");
+  clearSaveTimers();
+  app.saveLiveRow("2026-52", "BaleBreak");
+  const save = apiCalls.find(call => call.action === "save");
+  assert.equal(String(save.Reading1), "74.5");
+  assert.equal(String(save.Reading2), "72");
+});
+
+test("out-of-order save responses keep the newer 75", () => {
+  seedLoadedBatch("2026-52", 70, 71);
+  const held = [];
+  apiImpl = (params, callback) => {
+    if(params.action === "save") held.push({params, callback});
+    else callback({status:"success"});
+  };
+
+  app.handleReadingInput("2026-52", "BaleBreak", 1, "74");
+  clearSaveTimers();
+  app.saveLiveRow("2026-52", "BaleBreak");
+  assert.equal(held.length, 1);
+  assert.equal(String(held[0].params.Reading1), "74");
+
+  app.handleReadingInput("2026-52", "BaleBreak", 1, "75");
+  clearSaveTimers();
+  app.saveLiveRow("2026-52", "BaleBreak");
+  assert.equal(held.length, 1, "second save waits until the first row save returns");
+
+  held[0].callback({status:"success"});
+  assert.equal(held.length, 2);
+  assert.equal(String(held[1].params.Reading1), "75");
+
+  held[1].callback({status:"success"});
+  held[0].callback({status:"success"});
+
+  assert.equal(app.getReading("2026-52", "BaleBreak", 1), "75");
+  assert.equal(ctx('storedReadings[readingKey("2026-52", "BaleBreak", 1)]'), "75");
+  assert.equal(elements.status.textContent, "Saved live");
+
+  apiCalls = [];
+  apiImpl = (params, callback) => callback({status:"success"});
+  app.handleReadingInput("2026-52", "BaleBreak", 2, "72");
+  clearSaveTimers();
+  app.saveLiveRow("2026-52", "BaleBreak");
+  const save = apiCalls.find(call => call.action === "save");
+  assert.equal(String(save.Reading1), "75");
+  assert.equal(String(save.Reading2), "72");
+});
+
+test("a newer edit pending when a save succeeds sends exactly one follow-up", () => {
+  seedLoadedBatch("2026-52", 70, 71);
+  const held = [];
+  apiImpl = (params, callback) => {
+    if(params.action === "save") held.push({params, callback});
+    else callback({status:"success"});
+  };
+
+  app.handleReadingInput("2026-52", "BaleBreak", 1, "74");
+  clearSaveTimers();
+  app.saveLiveRow("2026-52", "BaleBreak");
+  app.handleReadingInput("2026-52", "BaleBreak", 1, "75");
+  assert.equal(held.length, 1);
+
+  held[0].callback({status:"success"});
+  assert.equal(held.length, 2, "exactly one follow-up save");
+  assert.equal(String(held[1].params.Reading1), "75");
+  assert.equal(Object.keys(app.saveTimers || {}).length, 0);
+
+  held[1].callback({status:"success"});
+  clearSaveTimers();
+  assert.equal(held.length, 2);
+  assert.equal(app.getReading("2026-52", "BaleBreak", 1), "75");
+  assert.equal(elements.status.textContent, "Saved live");
+});
+
 test("version number is present and easy to bump", () => {
   assert.equal(ctx("APP_VERSION"), "1.1.0");
   assert.match(html, /id="appVersion"/);
