@@ -1126,7 +1126,9 @@ function renderAll(){
   if(currentView === "weekly"){
     loadMissingBatches(batchesNeededForWeekly(), () => {
       if(currentView !== "weekly") return;
-      if(document.activeElement && document.activeElement.tagName === "INPUT") return;
+      const active = document.activeElement;
+      const weekInput = document.getElementById("weekNumberInput");
+      if(active && active.tagName === "INPUT" && active !== weekInput) return;
       renderWeekly();
     });
   }
