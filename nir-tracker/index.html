@@ -201,7 +201,8 @@ let latestBatchNames = new Set(batchNamesFromReadings(readings));
 let onDemandBatchNames = new Set();
 let availableBatchNames = loadCachedBatchList();
 let storedReadings = {...readings};
-let editedReadingKeys = new Set();
+let pendingEdits = {};
+let saveGuards = {};
 let batchLoadInFlight = {};
 
 function setStatus(text){ document.getElementById("status").textContent = text; }
@@ -404,7 +405,7 @@ function updateAverageDisplays(batch, step){
 function handleReadingInput(batch, step, readingNumber, value){
   value = String(value).trim().replace(",", ".");
   const key = readingKey(batch, step, readingNumber);
-  editedReadingKeys.add(key);
+  pendingEdits[key] = String(value);
   if(value === "") delete readings[key];
   else readings[key] = String(value);
 
@@ -563,25 +564,35 @@ function rememberStoredRows(rows){
   });
 }
 
-function snapshotEditedReadings(batch){
-  const snap = {};
-  editedReadingKeys.forEach(key => {
-    if(key.split("|")[0] !== batch) return;
-    snap[key] = Object.prototype.hasOwnProperty.call(readings, key) ? readings[key] : null;
-  });
-  return snap;
+function hasPendingEdit(key){
+  return Object.prototype.hasOwnProperty.call(pendingEdits, key);
 }
 
-function restoreEditedReadings(snap){
-  Object.keys(snap).forEach(key => {
-    if(snap[key] == null) delete readings[key];
-    else readings[key] = snap[key];
+function applyValueToMap(target, key, value){
+  if(value === "" || value == null) delete target[key];
+  else target[key] = String(value);
+}
+
+function applyPendingEdits(target){
+  Object.keys(pendingEdits).forEach(key => applyValueToMap(target, key, pendingEdits[key]));
+}
+
+function applySaveGuards(target, requestStartedAt){
+  Object.keys(saveGuards).forEach(key => {
+    if(hasPendingEdit(key)) return;
+    if(requestStartedAt <= saveGuards[key].at) applyValueToMap(target, key, saveGuards[key].value);
+    else delete saveGuards[key];
   });
+}
+
+function reapplyLocalEdits(target, requestStartedAt){
+  applySaveGuards(target, requestStartedAt);
+  applyPendingEdits(target);
 }
 
 function mergedReadingValue(batch, step, readingNumber){
   const key = readingKey(batch, step, readingNumber);
-  if(editedReadingKeys.has(key)) return getReading(batch, step, readingNumber);
+  if(hasPendingEdit(key)) return pendingEdits[key];
   const local = getReading(batch, step, readingNumber);
   if(local !== "") return local;
   return storedReadings[key] || "";
@@ -590,12 +601,41 @@ function mergedReadingValue(batch, step, readingNumber){
 function hydrateUneditedReadings(batch, step){
   for(let i=1; i<=sampleCountFor(step); i++){
     const key = readingKey(batch, step, i);
-    if(editedReadingKeys.has(key)) continue;
+    if(hasPendingEdit(key)){
+      applyValueToMap(readings, key, pendingEdits[key]);
+      continue;
+    }
     if(getReading(batch, step, i) === "" && storedReadings[key]) readings[key] = storedReadings[key];
   }
 }
 
-function applyRecentRows(result){
+function pendingEditsMatchSent(batch, step, sentValues){
+  for(let i=1; i<=sampleCountFor(step); i++){
+    const key = readingKey(batch, step, i);
+    if(hasPendingEdit(key) && String(pendingEdits[key]) !== String(sentValues[i-1])) return false;
+  }
+  return true;
+}
+
+function clearPendingEditsIfUnchanged(batch, step, sentValues){
+  for(let i=1; i<=sampleCountFor(step); i++){
+    const key = readingKey(batch, step, i);
+    if(hasPendingEdit(key) && String(pendingEdits[key]) === String(sentValues[i-1])) delete pendingEdits[key];
+  }
+}
+
+function rememberSuccessfulSave(batch, step, sentValues){
+  const savedAt = Date.now();
+  for(let i=1; i<=sampleCountFor(step); i++){
+    const key = readingKey(batch, step, i);
+    saveGuards[key] = {value:String(sentValues[i-1] ?? ""), at:savedAt};
+    applyValueToMap(readings, key, sentValues[i-1]);
+    applyValueToMap(storedReadings, key, sentValues[i-1]);
+  }
+}
+
+function applyRecentRows(result, requestStartedAt){
+  const startedAt = requestStartedAt || 0;
   const incomingRows = Array.isArray(result.rows) ? result.rows : [];
   const derivedBatches = sortBatchNamesNewestFirst(
     Array.isArray(result.batches) && result.batches.length
@@ -623,6 +663,8 @@ function applyRecentRows(result){
       if(key.split("|")[0] === batch && storedReadings[key] == null) storedReadings[key] = readings[key];
     });
   });
+  reapplyLocalEdits(readings, startedAt);
+  reapplyLocalEdits(storedReadings, startedAt);
   derivedBatches.forEach(registerAvailableBatch);
   saveReadingsCache();
 }
@@ -654,16 +696,17 @@ function loadBatchOnDemand(batch, done, quiet){
 
   batchLoadInFlight[batch] = [done];
   if(!quiet) setStatus("Loading batch " + batch + "...");
+  const requestStartedAt = Date.now();
   apiGet({action:"loadbatch", Batch:batch}, result => {
     const callbacks = batchLoadInFlight[batch] || [];
     delete batchLoadInFlight[batch];
     if(result && result.status === "success" && Array.isArray(result.rows)){
-      const editedSnap = snapshotEditedReadings(batch);
       clearReadingsForBatch(batch, readings);
       clearReadingsForBatch(batch, storedReadings);
       mergeRowsIntoReadings(result.rows, readings);
       rememberStoredRows(result.rows);
-      restoreEditedReadings(editedSnap);
+      reapplyLocalEdits(readings, requestStartedAt);
+      reapplyLocalEdits(storedReadings, requestStartedAt);
       onDemandBatchNames.add(batch);
       registerAvailableBatch(batch);
       if(!quiet) setStatus("Batch " + batch + " loaded");
@@ -697,9 +740,10 @@ function loadLiveData(){
   const cachedReadingCount = Object.keys(readings).length;
   setStatus(cachedReadingCount ? "Showing saved readings — refreshing live data..." : "Loading live data...");
 
+  const recentStartedAt = Date.now();
   apiGet({action:"loadrecent", limit:readingsCacheBatchLimit}, result => {
     if(result && Array.isArray(result.rows)){
-      applyRecentRows(result);
+      applyRecentRows(result, recentStartedAt);
       renderAll();
       setStatus("Latest " + latestBatchNames.size + " batches refreshed");
     } else if(cachedReadingCount) {
@@ -742,15 +786,22 @@ function saveLiveRow(batch, step){
   const due = dueDateFor(batch, step);
 
   if(requiredValues.every(value => value !== "" && Number(value) === 0)){
+    const sentValues = requiredValues.slice();
     setStatus("Deleting zero entry...");
     apiGet({action:"delete", Batch:batch, Step:step}, result => {
       if(result && result.status === "success"){
+        if(!pendingEditsMatchSent(batch, step, sentValues)){
+          setStatus("A newer edit is waiting to save");
+          saveLiveRow(batch, step);
+          return;
+        }
         for(let i=1; i<=sampleCountFor(step); i++){
           const key = readingKey(batch,step,i);
           delete readings[key];
           delete storedReadings[key];
-          editedReadingKeys.delete(key);
         }
+        clearPendingEditsIfUnchanged(batch, step, sentValues);
+        rememberSuccessfulSave(batch, step, sentValues.map(() => ""));
         saveReadingsCache();
         renderAll();
         setStatus("Entry deleted from Google Sheets");
@@ -764,6 +815,15 @@ function saveLiveRow(batch, step){
   const dueMonday = due ? addDaysToDate(due, due.getDay() === 0 ? -6 : 1 - due.getDay()) : null;
   const dueWeekOffset = dueMonday ? Math.round((dueMonday - addDays(referenceMonday, 0)) / (7 * 24 * 60 * 60 * 1000)) : selectedWeekOffset();
   const dueWeekNumber = batchPartsFromOffset(dueWeekOffset).week;
+  const sentValues = [
+    mergedReadingValue(batch,step,1),
+    mergedReadingValue(batch,step,2),
+    mergedReadingValue(batch,step,3)
+  ];
+  if(!pendingEditsMatchSent(batch, step, sentValues)){
+    setStatus("Reading could not be saved");
+    return;
+  }
   setStatus("Saving...");
   apiGet({
     action:"save",
@@ -771,31 +831,40 @@ function saveLiveRow(batch, step){
     Step:step,
     WeekNumber:dueWeekNumber,
     SampleDate:due ? formatDateISOLocal(due) : "",
-    Reading1:mergedReadingValue(batch,step,1),
-    Reading2:mergedReadingValue(batch,step,2),
-    Reading3:mergedReadingValue(batch,step,3),
+    Reading1:sentValues[0],
+    Reading2:sentValues[1],
+    Reading3:sentValues[2],
     Average:avg === null ? "" : avg.toFixed(1)
   }, result => {
     if(result && result.status === "success"){
       registerAvailableBatch(batch);
       if(result.deleted){
+        if(!pendingEditsMatchSent(batch, step, sentValues)){
+          setStatus("A newer edit is waiting to save");
+          saveLiveRow(batch, step);
+          return;
+        }
         for(let i=1; i<=sampleCountFor(step); i++){
           const key = readingKey(batch,step,i);
           delete readings[key];
           delete storedReadings[key];
-          editedReadingKeys.delete(key);
         }
+        clearPendingEditsIfUnchanged(batch, step, sentValues);
+        rememberSuccessfulSave(batch, step, ["", "", ""]);
         saveReadingsCache();
         renderAll();
         setStatus("Entry deleted from Google Sheets");
       } else {
-        for(let i=1; i<=sampleCountFor(step); i++){
-          const key = readingKey(batch,step,i);
-          const value = mergedReadingValue(batch,step,i);
-          if(value === "") delete storedReadings[key];
-          else storedReadings[key] = String(value);
-          editedReadingKeys.delete(key);
+        if(!pendingEditsMatchSent(batch, step, sentValues)){
+          rememberSuccessfulSave(batch, step, sentValues);
+          clearPendingEditsIfUnchanged(batch, step, sentValues);
+          saveReadingsCache();
+          setStatus("A newer edit is waiting to save");
+          saveLiveRow(batch, step);
+          return;
         }
+        rememberSuccessfulSave(batch, step, sentValues);
+        clearPendingEditsIfUnchanged(batch, step, sentValues);
         saveReadingsCache();
         setStatus("Saved live");
       }
@@ -1081,13 +1150,14 @@ function silentAutoRefresh(){
     setStatus("Live data and settings auto-refreshed");
   };
 
+  const recentStartedAt = Date.now();
   apiGet({action:"loadrecent", limit:readingsCacheBatchLimit}, result => {
     if(!result || !Array.isArray(result.rows)){
       finished(false);
       return;
     }
     const before = JSON.stringify(readings);
-    applyRecentRows(result);
+    applyRecentRows(result, recentStartedAt);
     if(JSON.stringify(readings) !== before){
       finished(true);
     } else {

@@ -254,6 +254,102 @@ test("entering 0 still clears a value, and all-zero readings still delete the ro
   assert.equal(apiCalls.some(call => call.action === "save"), false);
 });
 
+function seedLoadedBatch(batch, reading1, reading2){
+  ctx(`latestBatchNames.add(${JSON.stringify(batch)})`);
+  ctx(`readings[readingKey(${JSON.stringify(batch)}, "BaleBreak", 1)] = ${JSON.stringify(String(reading1))}`);
+  ctx(`readings[readingKey(${JSON.stringify(batch)}, "BaleBreak", 2)] = ${JSON.stringify(String(reading2))}`);
+  ctx(`storedReadings[readingKey(${JSON.stringify(batch)}, "BaleBreak", 1)] = ${JSON.stringify(String(reading1))}`);
+  ctx(`storedReadings[readingKey(${JSON.stringify(batch)}, "BaleBreak", 2)] = ${JSON.stringify(String(reading2))}`);
+}
+
+function recentPayload(batch, reading1, reading2){
+  return {
+    status: "success",
+    batches: [batch],
+    rows: [{Batch: batch, Step: "BaleBreak", Reading1: reading1, Reading2: reading2, Reading3: ""}]
+  };
+}
+
+test("refresh before save keeps 74.5 and sends 74.5", () => {
+  seedLoadedBatch("2026-52", 70, 71);
+  app.handleReadingInput("2026-52", "BaleBreak", 1, "74.5");
+  clearSaveTimers();
+
+  app.applyRecentRows(recentPayload("2026-52", 70, 71), Date.now());
+  assert.equal(app.getReading("2026-52", "BaleBreak", 1), "74.5");
+  assert.equal(app.getReading("2026-52", "BaleBreak", 2), "71");
+
+  apiImpl = (params, callback) => callback({status:"success"});
+  app.saveLiveRow("2026-52", "BaleBreak");
+  const save = apiCalls.find(call => call.action === "save");
+  assert.ok(save, "expected a save call");
+  assert.equal(String(save.Reading1), "74.5");
+  assert.equal(String(save.Reading2), "71");
+  assert.equal(elements.status.textContent, "Saved live");
+});
+
+test("loadbatch before save keeps 74.5 and sends 74.5", () => {
+  let finishLoad;
+  apiImpl = (params, callback) => {
+    if(params.action === "loadbatch" && params.Batch === "2026-52"){
+      finishLoad = callback;
+      return;
+    }
+    callback({status:"success"});
+  };
+
+  app.handleReadingInput("2026-52", "BaleBreak", 1, "74.5");
+  clearSaveTimers();
+  app.saveLiveRow("2026-52", "BaleBreak");
+  assert.equal(typeof finishLoad, "function");
+
+  app.applyRecentRows(recentPayload("2026-51", 76.7, 75.8), Date.now());
+  finishLoad({
+    status:"success",
+    rows:[{Batch:"2026-52", Step:"BaleBreak", Reading1:70, Reading2:71, Reading3:""}]
+  });
+
+  assert.equal(app.getReading("2026-52", "BaleBreak", 1), "74.5");
+  const save = apiCalls.find(call => call.action === "save");
+  assert.ok(save, "expected a save after loadbatch");
+  assert.equal(String(save.Reading1), "74.5");
+  assert.equal(String(save.Reading2), "71");
+  assert.equal(elements.status.textContent, "Saved live");
+});
+
+test("a failed save keeps the pending edit", () => {
+  seedLoadedBatch("2026-52", 70, 71);
+  app.handleReadingInput("2026-52", "BaleBreak", 1, "74.5");
+  clearSaveTimers();
+
+  apiImpl = (params, callback) => callback({status:"error"});
+  app.saveLiveRow("2026-52", "BaleBreak");
+  assert.equal(ctx('pendingEdits[readingKey("2026-52", "BaleBreak", 1)]'), "74.5");
+  assert.equal(app.getReading("2026-52", "BaleBreak", 1), "74.5");
+  assert.equal(elements.status.textContent, "Reading could not be saved");
+
+  app.applyRecentRows(recentPayload("2026-52", 70, 71), Date.now());
+  assert.equal(app.getReading("2026-52", "BaleBreak", 1), "74.5");
+});
+
+test("after success the pending edit is cleared and later server values show", () => {
+  seedLoadedBatch("2026-52", 70, 71);
+  app.handleReadingInput("2026-52", "BaleBreak", 1, "74.5");
+  clearSaveTimers();
+
+  apiImpl = (params, callback) => callback({status:"success"});
+  app.saveLiveRow("2026-52", "BaleBreak");
+  assert.equal(ctx('pendingEdits[readingKey("2026-52", "BaleBreak", 1)]'), undefined);
+  assert.equal(elements.status.textContent, "Saved live");
+
+  app.applyRecentRows(recentPayload("2026-52", 70, 71), ctx("Date.now()") - 5);
+  assert.equal(app.getReading("2026-52", "BaleBreak", 1), "74.5");
+
+  app.applyRecentRows(recentPayload("2026-52", 80, 71), ctx("Date.now()") + 5);
+  assert.equal(app.getReading("2026-52", "BaleBreak", 1), "80");
+  assert.equal(app.getReading("2026-52", "BaleBreak", 2), "71");
+});
+
 test("version number is present and easy to bump", () => {
   assert.equal(ctx("APP_VERSION"), "1.1.0");
   assert.match(html, /id="appVersion"/);
