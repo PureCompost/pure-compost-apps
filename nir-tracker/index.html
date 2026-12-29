@@ -638,7 +638,7 @@ function isBatchLoaded(batch){
   return latestBatchNames.has(batch) || onDemandBatchNames.has(batch);
 }
 
-function loadBatchOnDemand(batch, done){
+function loadBatchOnDemand(batch, done, quiet){
   if(!batch){
     if(done) done();
     return;
@@ -653,7 +653,7 @@ function loadBatchOnDemand(batch, done){
   }
 
   batchLoadInFlight[batch] = [done];
-  setStatus("Loading batch " + batch + "...");
+  if(!quiet) setStatus("Loading batch " + batch + "...");
   apiGet({action:"loadbatch", Batch:batch}, result => {
     const callbacks = batchLoadInFlight[batch] || [];
     delete batchLoadInFlight[batch];
@@ -666,8 +666,8 @@ function loadBatchOnDemand(batch, done){
       restoreEditedReadings(editedSnap);
       onDemandBatchNames.add(batch);
       registerAvailableBatch(batch);
-      setStatus("Batch " + batch + " loaded");
-    } else {
+      if(!quiet) setStatus("Batch " + batch + " loaded");
+    } else if(!quiet) {
       setStatus("Batch " + batch + " could not be loaded");
     }
     callbacks.forEach(callback => { if(callback) callback(); });
@@ -685,7 +685,7 @@ function loadMissingBatches(batches, done){
     loadBatchOnDemand(batch, () => {
       remaining -= 1;
       if(remaining === 0 && done) done();
-    });
+    }, true);
   });
 }
 
