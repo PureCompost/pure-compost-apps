@@ -1,4 +1,4 @@
-const CACHE_NAME = "pure-compost-nir-v7";
+const CACHE_NAME = "pure-compost-nir-v8";
 
 self.addEventListener("install", event => {
   event.waitUntil(
