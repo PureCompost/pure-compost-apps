@@ -1,4 +1,5 @@
-const CACHE_NAME = "pure-compost-nir-v7";
+// Bump CACHE_NAME here and APP_VERSION in index.html together when releasing.
+const CACHE_NAME = "pure-compost-nir-v8";
 
 self.addEventListener("install", event => {
   event.waitUntil(
